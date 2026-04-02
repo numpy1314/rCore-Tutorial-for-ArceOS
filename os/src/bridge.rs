@@ -363,6 +363,15 @@ pub fn print_user_trace_summary(pid: usize) {
         "user/yield-event-count-matches"
     );
 
+    // ---- yield-budget status line ----
+    let budget_status = if yield_calls > YIELD_BUDGET { "EXCEEDED" } else { "OK" };
+    axlog::ax_println!(
+        "[bridge:user] yield-budget: calls={} budget={} status={}",
+        yield_calls,
+        YIELD_BUDGET,
+        budget_status,
+    );
+
     // ---- cross-validate: Write event count must equal write_calls ----
     let write_event_count = events
         .iter()
@@ -597,6 +606,18 @@ fn print_app_elf_summary(app_name: &str, prefix: &str) {
 fn run_guard_demo() {
     axlog::ax_println!("[bridge:guard] using ArceOS crates inside rCore");
 
+    // Set up precondition: sstatus.SIE must be 1 for IrqSave to demonstrate
+    // the 1→0→1 transition. At this point in boot (run_pre_task_demo runs
+    // before the task system is initialised), SIE is still 0.
+    //
+    // To avoid a real timer interrupt firing while SIE=1 (which would enter
+    // the unready scheduler), we temporarily clear sie.STIE before opening
+    // the global gate, then restore it afterwards.
+    unsafe {
+        riscv::register::sie::clear_stimer();
+        riscv::register::sstatus::set_sie();
+    }
+
     // ---- Part 1: SIE bit verification across a single IrqSave ----
     let sie_before = sie_enabled();
     axlog::ax_println!("[bridge:guard] SIE before guard: {}", sie_before);
@@ -669,6 +690,14 @@ fn run_guard_demo() {
     axlog::ax_println!(
         "[bridge:guard] compare with ArceOS: axhal::cpu uses IrqSave, axtask::wait_queue uses SpinNoIrq"
     );
+
+    // Tear down precondition: clear global SIE and restore timer interrupt.
+    // (IrqSave inside the demo restores SIE=1 on every drop, so by here SIE=1
+    // again; we need to explicitly clear it before re-arming the timer.)
+    unsafe {
+        riscv::register::sstatus::clear_sie();
+        riscv::register::sie::set_stimer();
+    }
 }
 
 fn run_alloc_demo() {
