@@ -1,0 +1,3 @@
+[submodule "oscamp"]
+	path = oscamp
+	url = https://github.com/arceos-org/oscamp.git

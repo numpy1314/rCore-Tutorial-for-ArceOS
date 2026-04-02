@@ -36,12 +36,35 @@ pub fn set_timer(timer: usize) {
 
 /// use sbi call to putchar in console (qemu uart handler)
 pub fn console_putchar(c: usize) {
-    sbi_call(SBI_CONSOLE_PUTCHAR, c, 0, 0);
+    const UART_BASE: usize = 0x1000_0000;
+    const UART_THR: usize = 0;
+    const UART_LSR: usize = 5;
+    const UART_LSR_THRE: u8 = 1 << 5;
+
+    let lsr = (UART_BASE + UART_LSR) as *const u8;
+    let thr = (UART_BASE + UART_THR) as *mut u8;
+    unsafe {
+        while lsr.read_volatile() & UART_LSR_THRE == 0 {}
+        thr.write_volatile(c as u8);
+    }
 }
 
 /// use sbi call to getchar from console (qemu uart handler)
 pub fn console_getchar() -> usize {
-    sbi_call(SBI_CONSOLE_GETCHAR, 0, 0, 0)
+    const UART_BASE: usize = 0x1000_0000;
+    const UART_RBR: usize = 0;
+    const UART_LSR: usize = 5;
+    const UART_LSR_DR: u8 = 1;
+
+    let lsr = (UART_BASE + UART_LSR) as *const u8;
+    let rbr = (UART_BASE + UART_RBR) as *const u8;
+    unsafe {
+        if lsr.read_volatile() & UART_LSR_DR == 0 {
+            0
+        } else {
+            rbr.read_volatile() as usize
+        }
+    }
 }
 
 /// use sbi call to shutdown the kernel

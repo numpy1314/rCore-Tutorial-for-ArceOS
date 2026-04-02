@@ -1,10 +1,6 @@
 //! The heap allocator.
 
 use crate::config::KERNEL_HEAP_SIZE;
-use buddy_system_allocator::LockedHeap;
-
-#[global_allocator]
-static HEAP_ALLOCATOR: LockedHeap = LockedHeap::empty();
 
 #[alloc_error_handler]
 pub fn handle_alloc_error(layout: core::alloc::Layout) -> ! {
@@ -15,9 +11,7 @@ static mut HEAP_SPACE: [u8; KERNEL_HEAP_SIZE] = [0; KERNEL_HEAP_SIZE];
 
 pub fn init_heap() {
     unsafe {
-        HEAP_ALLOCATOR
-            .lock()
-            .init(HEAP_SPACE.as_ptr() as usize, KERNEL_HEAP_SIZE);
+        axalloc::global_init(HEAP_SPACE.as_ptr() as usize, KERNEL_HEAP_SIZE);
     }
 }
 
@@ -25,6 +19,7 @@ pub fn init_heap() {
 pub fn heap_test() {
     use alloc::boxed::Box;
     use alloc::vec::Vec;
+    use axalloc::{global_allocator, GlobalPage};
     extern "C" {
         fn sbss();
         fn ebss();
@@ -43,5 +38,14 @@ pub fn heap_test() {
     }
     assert!(bss_range.contains(&(v.as_ptr() as usize)));
     drop(v);
-    println!("heap_test passed!");
+    let mut page = GlobalPage::alloc_zero().expect("alloc one page by axalloc");
+    assert_eq!(page.as_slice()[0], 0);
+    page.as_slice_mut()[0] = 0x5a;
+    assert_eq!(page.as_slice()[0], 0x5a);
+    println!(
+        "heap_test passed with {}: used={} avail={}",
+        global_allocator().name(),
+        global_allocator().used_bytes(),
+        global_allocator().available_bytes()
+    );
 }
