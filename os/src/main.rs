@@ -38,6 +38,8 @@ mod board;
 
 #[macro_use]
 mod console;
+mod arceos_crates;
+mod bridge;
 pub mod config;
 pub mod drivers;
 pub mod fs;
@@ -77,6 +79,9 @@ pub fn rust_main() -> ! {
     trap::init();
     trap::enable_timer_interrupt();
     timer::set_next_trigger();
+    if bridge::run_pre_task_demo() {
+        panic!("bridge demo should already exit qemu");
+    }
     fs::list_apps();
     task::add_initproc();
     task::run_tasks();

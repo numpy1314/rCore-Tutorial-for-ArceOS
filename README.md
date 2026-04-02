@@ -10,6 +10,44 @@
 
 - Detail Book [rCore-Tutorial-Book-v3](https://rcore-os.github.io/rCore-Tutorial-Book-v3/)
 
+- Transition experiments on top of the original rCore code: [bridge-README.md](./bridge-README.md)
+
+## Bridge Labs — 从 rCore 到 ArceOS 的过渡实验
+
+> **分支**: `bridge-labs`
+> 依赖 `oscamp` 作为 git submodule（已内嵌在本仓库）。
+
+### 快速开始
+
+```bash
+# 1. clone 本仓库（含 submodule）
+git clone --recurse-submodules https://github.com/<your-org>/rCore-Tutorial-Code.git
+cd rCore-Tutorial-Code
+git checkout bridge-labs
+
+# 2. 如果已 clone 但忘了 --recurse-submodules
+git submodule update --init --recursive
+
+# 3. 运行某个 bridge lab（以 alloc 为例）
+cd os
+make run BRIDGE=alloc
+
+# 4. 一键构建 + 运行 + 验证
+make check BRIDGE=alloc    # alloc / guard / loader / user-hello / user-yield
+```
+
+### 实验列表
+
+| 命令 | 内容 |
+|------|------|
+| `make check BRIDGE=alloc`     | 在 GlobalPage 上实现 BumpArena，观察 TLSF 碎片行为 |
+| `make check BRIDGE=guard`     | rdcycle 开销测量，嵌套 IrqSave SIE 验证 |
+| `make check BRIDGE=loader`    | 手工解析 ELF PT_LOAD，cross-validate stack_base |
+| `make check BRIDGE=user-hello`| 进程生命周期追踪，fd-breakdown，时间戳事件 |
+| `make check BRIDGE=user-yield`| yield 时间戳，yield budget，事件跨验证 |
+
+学生作业骨架在 `bridge-student/`，每个目录含 `README.md`、`*_todo.rs` 和 `check_output.sh`。
+
 ## OS API docs of rCore Tutorial Code
 
 - [OS API docs of ch1](https://learningos.github.io/rCore-Tutorial-Code/ch1/os/index.html)

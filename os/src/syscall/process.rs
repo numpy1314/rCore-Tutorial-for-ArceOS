@@ -19,16 +19,17 @@ pub struct TimeVal {
 ///
 /// exit the current task and run the next task in task list
 pub fn sys_exit(exit_code: i32) -> ! {
-    trace!(
-        "kernel:pid[{}] sys_exit",
-        current_task().unwrap().process.upgrade().unwrap().getpid()
-    );
+    let pid = current_task().unwrap().process.upgrade().unwrap().getpid();
+    trace!("kernel:pid[{}] sys_exit", pid);
+    crate::bridge::note_user_exit(pid, exit_code);
     exit_current_and_run_next(exit_code);
     panic!("Unreachable in sys_exit!");
 }
 /// yield syscall
 pub fn sys_yield() -> isize {
     //trace!("kernel: sys_yield");
+    let pid = current_task().unwrap().process.upgrade().unwrap().getpid();
+    crate::bridge::note_user_yield(pid);
     suspend_current_and_run_next();
     0
 }

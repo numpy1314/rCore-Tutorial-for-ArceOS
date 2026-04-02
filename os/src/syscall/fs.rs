@@ -4,10 +4,8 @@ use crate::task::{current_process, current_task, current_user_token};
 use alloc::sync::Arc;
 /// write syscall
 pub fn sys_write(fd: usize, buf: *const u8, len: usize) -> isize {
-    trace!(
-        "kernel:pid[{}] sys_write",
-        current_task().unwrap().process.upgrade().unwrap().getpid()
-    );
+    let pid = current_task().unwrap().process.upgrade().unwrap().getpid();
+    trace!("kernel:pid[{}] sys_write", pid);
     let token = current_user_token();
     let process = current_process();
     let inner = process.inner_exclusive_access();
@@ -21,6 +19,7 @@ pub fn sys_write(fd: usize, buf: *const u8, len: usize) -> isize {
         let file = file.clone();
         // release current task TCB manually to avoid multi-borrow
         drop(inner);
+        crate::bridge::note_user_write(pid, fd, len);
         file.write(UserBuffer::new(translated_byte_buffer(token, buf, len))) as isize
     } else {
         -1

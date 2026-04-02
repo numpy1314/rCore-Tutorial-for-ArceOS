@@ -98,6 +98,18 @@ pub fn exit_current_and_run_next(exit_code: i32) {
     // the process should terminate at once
     if tid == 0 {
         let pid = process.getpid();
+        if crate::bridge::should_autoshutdown(pid) {
+            crate::bridge::print_user_trace_summary(pid);
+            println!(
+                "[bridge] process pid={} exit with code {}, shutting down qemu",
+                pid, exit_code
+            );
+            if exit_code == 0 {
+                crate::board::QEMU_EXIT_HANDLE.exit_success();
+            } else {
+                crate::board::QEMU_EXIT_HANDLE.exit_failure();
+            }
+        }
         if pid == IDLE_PID {
             println!(
                 "[kernel] Idle process exit with exit_code {} ...",
@@ -173,7 +185,8 @@ lazy_static! {
     /// the name "initproc" may be changed to any other app name like "usertests",
     /// but we have user_shell, so we don't need to change it.
     pub static ref INITPROC: Arc<ProcessControlBlock> = {
-        let inode = open_file("ch8b_initproc", OpenFlags::RDONLY).unwrap();
+        let app_name = crate::bridge::initproc_name().unwrap_or("ch8b_initproc");
+        let inode = open_file(app_name, OpenFlags::RDONLY).unwrap();
         let v = inode.read_all();
         ProcessControlBlock::new(v.as_slice())
     };

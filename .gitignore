@@ -16,6 +16,8 @@ easy-fs/Cargo.lock
 easy-fs/target/*
 easy-fs-fuse/Cargo.lock
 easy-fs-fuse/target/*
+bridge-user/target/*
+bridge-user/Cargo.lock
 tools/
 pushall.sh
 .vscode/*.log
