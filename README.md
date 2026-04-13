@@ -1,115 +1,58 @@
-# rCore-Tutorial-Code
+# rCore-Tutorial-for-ArceOS
 
-## Code
+这是一个把 rCore 作为宿主内核、逐步引入 ArceOS 组件与组件化思想的教学实验仓库。
 
-- [Soure Code of labs](https://github.com/LearningOS/rCore-Tutorial-Code)
+## 文档入口
 
-## Documents
+- 学生材料统一收拢到 [`student/`](./student/README.md)
+- 教师材料统一收拢到 [`teacher/`](./teacher/README.md)
+- 除这两个目录外，其余顶层目录均为代码或构建支撑，不再放散落教学文档
 
-- Concise Manual: [rCore-Tutorial-Guide](https://LearningOS.github.io/rCore-Tutorial-Guide/)
+## 顶层结构
 
-- Detail Book [rCore-Tutorial-Book-v3](https://rcore-os.github.io/rCore-Tutorial-Book-v3/)
+- `student/`: 学生讲义、实验说明、作业骨架。
+- `teacher/`: 教师授课说明与讲稿提纲。
+- `os/`: 宿主内核代码。所有 bridge 实验都从 `os/src/bridge.rs` 进入。
+- `bridge-user/`: 最小用户态样例程序。
+- `easy-fs-fuse/`: 宿主侧镜像构建工具，当前支持 `easyfs` 与 FAT 路径。
+- `easy-fs/`: rCore 原始 easy-fs 实现。
+- `oscamp/`: ArceOS 组件源码与依赖。
 
-- Transition experiments on top of the original rCore code: [bridge-README.md](./bridge-README.md)
+## 代码结构
 
-## Bridge Labs — 从 rCore 到 ArceOS 的过渡实验
+### bridge 入口
 
-> **分支**: `bridge-labs`
-> 依赖 `oscamp` 作为 git submodule（已内嵌在本仓库）。
+- `os/src/bridge.rs`: 所有教学实验的统一调度入口。
 
-### 快速开始
+### 低耦合组件接入
+
+- `os/src/arceos_crates.rs`: `axlog` 等 crate 的宿主适配层。
+
+### HAL 语义桥接
+
+- `os/src/hal_bridge/`: `CPU / IRQ / TIME / ADDR / MEM` 的最小语义桥。
+
+### 文件系统迁移路径
+
+- `os/src/fs/mod.rs`: 双后端统一入口。
+- `os/src/fs/easy_fs_impl.rs`: easy-fs 后端。
+- `os/src/fs/fat_fs_impl.rs`: FAT/fatfs 后端。
+- `os/src/fs/block_adapter.rs`: 块设备桥接层。
+
+## 常用命令
 
 ```bash
-# 1. clone 本仓库（含 submodule）
-git clone --recurse-submodules https://github.com/<your-org>/rCore-Tutorial-Code.git
-cd rCore-Tutorial-Code
-git checkout bridge-labs
-
-# 2. 如果已 clone 但忘了 --recurse-submodules
-git submodule update --init --recursive
-
-# 3. 运行某个 bridge lab（以 alloc 为例）
 cd os
-make run BRIDGE=alloc
-
-# 4. 一键构建 + 运行 + 验证
-make check BRIDGE=alloc    # alloc / guard / loader / user-hello / user-yield
+make check-main OFFLINE=1
+make check-axfs OFFLINE=1
+make check-all-bridge OFFLINE=1
 ```
 
-### 实验列表
+说明：
 
-| 命令 | 内容 |
-|------|------|
-| `make check BRIDGE=alloc`     | 在 GlobalPage 上实现 BumpArena，观察 TLSF 碎片行为 |
-| `make check BRIDGE=guard`     | rdcycle 开销测量，嵌套 IrqSave SIE 验证 |
-| `make check BRIDGE=loader`    | 手工解析 ELF PT_LOAD，cross-validate stack_base |
-| `make check BRIDGE=user-hello`| 进程生命周期追踪，fd-breakdown，时间戳事件 |
-| `make check BRIDGE=user-yield`| yield 时间戳，yield budget，事件跨验证 |
+- `check-main` 是主线实验总回归，覆盖 `crate-axlog`、`crate-guard`、`crate-alloc`、`hal-model`、`loader-mini`、`user-mini`、`user-mini BRIDGE_PROC=yield`、`runtime-model`。
+- `check-axfs` 是文件系统迁移专项回归，覆盖 `fs-axfs FS_BACKEND=axfs`、`loader-mini FS_BACKEND=axfs`、`user-mini FS_BACKEND=axfs`、`user-mini BRIDGE_PROC=yield FS_BACKEND=axfs`。
+- `check-all-bridge` 会把这两组全部跑一遍。
+- 看到某一项最后打印 `ALL CHECKS PASSED`，表示该项实验的构建、启动、运行和输出校验都已通过。
 
-学生作业骨架在 `bridge-student/`，每个目录含 `README.md`、`*_todo.rs` 和 `check_output.sh`。
-
-## OS API docs of rCore Tutorial Code
-
-- [OS API docs of ch1](https://learningos.github.io/rCore-Tutorial-Code/ch1/os/index.html)
-  AND [OS API docs of ch2](https://learningos.github.io/rCore-Tutorial-Code/ch2/os/index.html)
-- [OS API docs of ch3](https://learningos.github.io/rCore-Tutorial-Code/ch3/os/index.html)
-  AND [OS API docs of ch4](https://learningos.github.io/rCore-Tutorial-Code/ch4/os/index.html)
-- [OS API docs of ch5](https://learningos.github.io/rCore-Tutorial-Code/ch5/os/index.html)
-  AND [OS API docs of ch6](https://learningos.github.io/rCore-Tutorial-Code/ch6/os/index.html)
-- [OS API docs of ch7](https://learningos.github.io/rCore-Tutorial-Code/ch7/os/index.html)
-  AND [OS API docs of ch8](https://learningos.github.io/rCore-Tutorial-Code/ch8/os/index.html)
-- [OS API docs of ch9](https://learningos.github.io/rCore-Tutorial-Code/ch9/os/index.html)
-
-## Related Resources
-
-- [Learning Resource](https://github.com/LearningOS/rust-based-os-comp2025/blob/main/relatedinfo.md)
-
-## Build & Run
-
-```bash
-# setup build&run environment first
-$ git clone https://github.com/LearningOS/rCore-Tutorial-Code.git
-$ cd rCore-Tutorial-Code
-$ git clone https://github.com/LearningOS/rCore-Tutorial-Test.git user
-$ git checkout ch$ID
-$ cd os
-# run OS in ch$ID
-$ make run
-```
-
-If you want to use docker to build and run, you can use the following command:
-```bash
-# After clone the `rCore-Tutorial-Test` repository to your local machine, you can use the following command to build and run:
-$ make build_docker
-$ make docker
-```
-
-If you experience network issues when accessing foreign resources such as GitHub in Docker, you can follow the following suggestions according to your stage:
-
-- Docker pull:
-  1. use proxy: https://docs.docker.com/reference/cli/docker/image/pull/#proxy-configuration
-
-  2. use available domestic source (self-search)
-
-- Docker build: use proxy https://docs.docker.com/engine/cli/proxy/#build-with-a-proxy-configuration
-
-- Docker run: use proxy option, related operations are similar to `Docker build`, can refer to the relevant materials by yourself
-
-
-Notice: $ID is from [1-9]
-
-## Grading
-
-```bash
-# setup build&run environment first
-$ git clone https://github.com/LearningOS/rCore-Tutorial-Code.git
-$ cd rCore-Tutorial-Code
-$ rm -rf ci-user
-$ git clone https://github.com/LearningOS/rCore-Tutorial-Checker.git ci-user
-$ git clone https://github.com/LearningOS/rCore-Tutorial-Test.git ci-user/user
-$ git checkout ch$ID
-# check&grade OS in ch$ID with more tests
-$ cd ci-user && make test CHAPTER=$ID
-```
-
-Notice: $ID is from [3,4,5,6,8]
+更详细的学生说明见 `student/README.md`，教师讲法见 `teacher/README.md`。

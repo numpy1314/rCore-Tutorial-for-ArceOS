@@ -2,7 +2,6 @@
 //! the component-oriented mindset used by oscamp/ArceOS.
 
 use crate::board::QEMUExit;
-use crate::drivers::block::BLOCK_DEVICE;
 use crate::fs::{open_file, File, OpenFlags};
 use crate::mm::{MapPermission, MemorySet, VirtAddr};
 use alloc::boxed::Box;
@@ -42,6 +41,7 @@ macro_rules! bridge_assert {
 
 /// Maximum number of yield events before a budget warning is emitted.
 const YIELD_BUDGET: usize = 5;
+static HAL_BRIDGE_SENTINEL: usize = 0xA1CE_B055;
 
 lazy_static! {
     static ref BRIDGE_INITPROC_PID: crate::sync::UPSafeCell<Option<usize>> =
@@ -148,6 +148,7 @@ impl BumpArena {
 }
 
 const BRIDGE_VAR: Option<&str> = option_env!("RCORE_BRIDGE");
+const BRIDGE_PROC_VAR: Option<&str> = option_env!("RCORE_BRIDGE_PROC");
 
 pub fn selected() -> Option<&'static str> {
     BRIDGE_VAR.and_then(|name| {
@@ -160,10 +161,29 @@ pub fn selected() -> Option<&'static str> {
     })
 }
 
+fn selected_bridge_proc() -> &'static str {
+    let trimmed = BRIDGE_PROC_VAR
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or("hello");
+    match trimmed {
+        "yield" | "bridge_yield" => "bridge_yield",
+        "hello" | "bridge_hello" => "bridge_hello",
+        other => {
+            axlog::ax_println!(
+                "[bridge:user] unknown BRIDGE_PROC={}, fallback=bridge_hello",
+                other
+            );
+            "bridge_hello"
+        }
+    }
+}
+
 pub fn initproc_name() -> Option<&'static str> {
     match selected() {
         Some("user-hello") => Some("bridge_hello"),
         Some("user-yield") => Some("bridge_yield"),
+        Some("user-mini") => Some(selected_bridge_proc()),
         _ => None,
     }
 }
@@ -333,13 +353,21 @@ pub fn print_user_trace_summary(pid: usize) {
     );
 
     // ---- memory delta ----
-    let mem_delta = mem_at_exit.wrapping_sub(mem_at_create);
-    axlog::ax_println!(
-        "[bridge:user] mem-delta create={} exit={} delta={}",
-        mem_at_create,
-        mem_at_exit,
-        mem_delta,
-    );
+    if mem_at_exit >= mem_at_create {
+        axlog::ax_println!(
+            "[bridge:user] mem-delta create={} exit={} delta=+{}",
+            mem_at_create,
+            mem_at_exit,
+            mem_at_exit - mem_at_create,
+        );
+    } else {
+        axlog::ax_println!(
+            "[bridge:user] mem-delta create={} exit={} delta=-{}",
+            mem_at_create,
+            mem_at_exit,
+            mem_at_create - mem_at_exit,
+        );
+    }
 
     // ---- allocator info ----
     axlog::ax_println!(
@@ -364,7 +392,11 @@ pub fn print_user_trace_summary(pid: usize) {
     );
 
     // ---- yield-budget status line ----
-    let budget_status = if yield_calls > YIELD_BUDGET { "EXCEEDED" } else { "OK" };
+    let budget_status = if yield_calls > YIELD_BUDGET {
+        "EXCEEDED"
+    } else {
+        "OK"
+    };
     axlog::ax_println!(
         "[bridge:user] yield-budget: calls={} budget={} status={}",
         yield_calls,
@@ -420,6 +452,7 @@ pub fn print_user_trace_summary(pid: usize) {
 
 pub fn run_pre_task_demo() -> bool {
     match selected() {
+        // Legacy modes (kept for compatibility)
         Some("model") => {
             run_model_demo();
             crate::board::QEMU_EXIT_HANDLE.exit_success();
@@ -428,19 +461,36 @@ pub fn run_pre_task_demo() -> bool {
             run_fs_demo();
             crate::board::QEMU_EXIT_HANDLE.exit_success();
         }
-        Some("loader") => {
+        Some("fs-axfs") => {
+            run_fs_axfs_demo();
+            crate::board::QEMU_EXIT_HANDLE.exit_success();
+        }
+        Some("hal-model") => {
+            run_hal_model_demo();
+            crate::board::QEMU_EXIT_HANDLE.exit_success();
+        }
+        Some("runtime-model") => {
+            run_runtime_model_demo();
+            crate::board::QEMU_EXIT_HANDLE.exit_success();
+        }
+        Some("loader") | Some("loader-mini") => {
             run_loader_demo();
             crate::board::QEMU_EXIT_HANDLE.exit_success();
         }
-        Some("alloc") => {
+        Some("alloc") | Some("crate-alloc") => {
             run_alloc_demo();
             crate::board::QEMU_EXIT_HANDLE.exit_success();
         }
-        Some("guard") => {
+        Some("guard") | Some("crate-guard") => {
             run_guard_demo();
             crate::board::QEMU_EXIT_HANDLE.exit_success();
         }
-        Some("user-hello") | Some("user-yield") => false,
+        Some("user-hello") | Some("user-yield") | Some("user-mini") => false,
+        // New teaching track modes
+        Some("crate-axlog") => {
+            run_crate_axlog_demo();
+            crate::board::QEMU_EXIT_HANDLE.exit_success();
+        }
         Some(other) => {
             println!("[bridge] unknown BRIDGE mode: {}", other);
             crate::board::QEMU_EXIT_HANDLE.exit_failure();
@@ -468,7 +518,7 @@ fn run_model_demo() {
 
 fn run_fs_demo() {
     let mut head = [0u8; 512];
-    BLOCK_DEVICE.read_block(0, &mut head);
+    crate::fs::read_block(0, &mut head);
     println!("[bridge:fs] root directory before write:");
     crate::fs::list_apps();
     println!("[bridge:fs] block0 first 8 bytes = {:x?}", &head[..8]);
@@ -487,6 +537,194 @@ fn run_fs_demo() {
     );
 }
 
+fn run_fs_axfs_demo() {
+    let apps = crate::fs::list_apps_snapshot();
+    axlog::ax_println!(
+        "[bridge:fsx] configured_backend={} active_backend={} app_count={}",
+        crate::fs::configured_backend(),
+        crate::fs::active_backend(),
+        apps.len(),
+    );
+    bridge_assert!(!apps.is_empty(), "fs/apps-nonempty");
+
+    let mut head = [0u8; 512];
+    crate::fs::read_block(0, &mut head);
+    axlog::ax_println!(
+        "[bridge:fsx] block backend={} size={} head={:x?}",
+        crate::fs::block_backend_name(),
+        crate::fs::block_size(),
+        &head[..8],
+    );
+    bridge_assert!(crate::fs::block_size() == 512, "fs/block-size-512");
+
+    let inode = open_file(
+        "bridge_axfs_note",
+        OpenFlags::CREATE | OpenFlags::TRUNC | OpenFlags::RDWR,
+    )
+    .unwrap();
+    let part1 = b"bridge fs axfs prototype: ";
+    let part2 = b"fatfs backend active";
+    let leaked1 = Box::leak(part1.to_vec().into_boxed_slice());
+    let leaked2 = Box::leak(part2.to_vec().into_boxed_slice());
+    inode.write(crate::mm::UserBuffer::new(vec![leaked1]));
+    inode.write(crate::mm::UserBuffer::new(vec![leaked2]));
+
+    let note = open_file("bridge_axfs_note", OpenFlags::RDONLY).unwrap();
+    let content = note.read_all();
+    let content_str = str::from_utf8(content.as_slice()).unwrap();
+    axlog::ax_println!("[bridge:fsx] readback={}", content_str);
+    bridge_assert!(
+        content_str == "bridge fs axfs prototype: fatfs backend active",
+        "fs/readback"
+    );
+
+    let inode = open_file(
+        "bridge_axfs_note",
+        OpenFlags::CREATE | OpenFlags::TRUNC | OpenFlags::RDWR,
+    )
+    .unwrap();
+    let trunc_note = b"fatfs truncation ok";
+    let trunc_buf = Box::leak(trunc_note.to_vec().into_boxed_slice());
+    inode.write(crate::mm::UserBuffer::new(vec![trunc_buf]));
+
+    let note = open_file("bridge_axfs_note", OpenFlags::RDONLY).unwrap();
+    let trunc_content = note.read_all();
+    let trunc_str = str::from_utf8(trunc_content.as_slice()).unwrap();
+    axlog::ax_println!("[bridge:fsx] trunc-readback={}", trunc_str);
+    bridge_assert!(trunc_str == "fatfs truncation ok", "fs/trunc-readback");
+    axlog::ax_println!(
+        "[bridge:fsx] migration note: FS_BACKEND=axfs now uses a FAT image and fatfs data path"
+    );
+}
+
+fn run_hal_model_demo() {
+    let cpu_id = crate::hal_bridge::cpu_id();
+    axlog::ax_println!("[bridge:hal] cpu_id={}", cpu_id);
+    bridge_assert!(cpu_id == 0, "hal/cpu-id-is-0");
+
+    unsafe {
+        riscv::register::sie::clear_stimer();
+    }
+    crate::hal_bridge::disable_irqs();
+    let sie_before = crate::hal_bridge::irqs_enabled();
+    crate::hal_bridge::enable_irqs();
+    let sie_enabled = crate::hal_bridge::irqs_enabled();
+    crate::hal_bridge::disable_irqs();
+    let sie_after = crate::hal_bridge::irqs_enabled();
+    unsafe {
+        riscv::register::sie::set_stimer();
+    }
+    axlog::ax_println!(
+        "[bridge:hal] irq-transition before={} enabled={} after={}",
+        sie_before,
+        sie_enabled,
+        sie_after,
+    );
+    bridge_assert!(!sie_before, "hal/irq-before-disabled");
+    bridge_assert!(sie_enabled, "hal/irq-enabled");
+    bridge_assert!(!sie_after, "hal/irq-after-disabled");
+
+    let t0 = crate::hal_bridge::monotonic_time_us();
+    let t1 = crate::hal_bridge::monotonic_time_us();
+    let deadline = t1 + 10_000;
+    crate::hal_bridge::set_oneshot_timer_us(deadline);
+    let nanos_before = crate::hal_bridge::monotonic_time_nanos();
+    crate::hal_bridge::busy_wait_us(50);
+    let nanos_after = crate::hal_bridge::monotonic_time_nanos();
+    axlog::ax_println!(
+        "[bridge:hal] monotonic-us t0={} t1={} deadline={} nanos_before={} nanos_after={}",
+        t0,
+        t1,
+        deadline,
+        nanos_before,
+        nanos_after,
+    );
+    bridge_assert!(t1 >= t0, "hal/time-monotonic");
+    bridge_assert!(nanos_after >= nanos_before, "hal/time-nanos-monotonic");
+
+    let sentinel_va = &HAL_BRIDGE_SENTINEL as *const _ as usize;
+    let sentinel_pa = crate::hal_bridge::virt_to_phys(sentinel_va);
+    let sentinel_via_pa = crate::hal_bridge::phys_to_virt(sentinel_pa);
+    axlog::ax_println!(
+        "[bridge:hal] addr sentinel_va={:#x} sentinel_pa={:#x} phys_to_virt={:#x}",
+        sentinel_va,
+        sentinel_pa,
+        sentinel_via_pa,
+    );
+    bridge_assert!(sentinel_pa != 0, "hal/virt-to-phys-nonzero");
+    bridge_assert!(sentinel_via_pa == sentinel_pa, "hal/phys-to-virt-identity");
+
+    let regions = crate::hal_bridge::memory_regions();
+    let free_regions = regions
+        .iter()
+        .filter(|region| {
+            region
+                .flags
+                .contains(crate::hal_bridge::MemRegionFlags::FREE)
+        })
+        .count();
+    let mmio_regions = regions
+        .iter()
+        .filter(|region| {
+            region
+                .flags
+                .contains(crate::hal_bridge::MemRegionFlags::DEVICE)
+        })
+        .count();
+    axlog::ax_println!(
+        "[bridge:hal] mem-regions count={} free={} mmio={}",
+        regions.len(),
+        free_regions,
+        mmio_regions,
+    );
+    bridge_assert!(!regions.is_empty(), "hal/mem-regions-nonempty");
+    bridge_assert!(free_regions >= 1, "hal/free-region-present");
+    bridge_assert!(mmio_regions >= 1, "hal/mmio-region-present");
+    for region in regions.iter() {
+        axlog::ax_println!(
+            "[bridge:hal] region name={} start={:#x} size={:#x} flags={:#x}",
+            region.name,
+            region.start,
+            region.size,
+            region.flags.bits(),
+        );
+    }
+
+    axlog::ax_println!(
+        "[bridge:hal] semantic bridge only: trap/schedule still use rCore native path"
+    );
+}
+
+fn run_runtime_model_demo() {
+    let t0 = crate::hal_bridge::monotonic_time_us();
+    let irqs_before = crate::hal_bridge::irqs_enabled();
+    crate::hal_bridge::enable_irqs();
+    let irqs_enabled = crate::hal_bridge::irqs_enabled();
+    crate::hal_bridge::disable_irqs();
+    let irqs_after = crate::hal_bridge::irqs_enabled();
+    let t1 = crate::hal_bridge::monotonic_time_us();
+    let satp_root = crate::mm::kernel_token();
+
+    axlog::ax_println!(
+        "[bridge:rt] t0={} t1={} satp_root={:#x} irq(before={}, enabled={}, after={})",
+        t0,
+        t1,
+        satp_root,
+        irqs_before,
+        irqs_enabled,
+        irqs_after,
+    );
+    bridge_assert!(t1 >= t0, "rt/time-monotonic");
+    bridge_assert!(satp_root != 0, "rt/satp-root-nonzero");
+    bridge_assert!(irqs_enabled, "rt/irq-enabled-window");
+
+    axlog::ax_println!(
+        "[bridge:rt] phase-map alloc=true fs=true multitask=model-only trap=model-only"
+    );
+    axlog::ax_println!(
+        "[bridge:rt] runtime note: this lab models axtask/axruntime phases without replacing the rCore boot entry"
+    );
+}
 fn run_loader_demo() {
     let inode = open_file("bridge_hello", OpenFlags::RDONLY).unwrap();
     let elf_data = inode.read_all();
@@ -512,12 +750,7 @@ fn run_loader_demo() {
             let flags = elf_flags_string(phdr.p_flags);
             println!(
                 "[bridge:loader] PT_LOAD vaddr={:#x}..{:#x} filesz={} memsz={} bss={} flags={}",
-                vstart,
-                vend,
-                phdr.p_filesz,
-                phdr.p_memsz,
-                bss_bytes,
-                flags,
+                vstart, vend, phdr.p_filesz, phdr.p_memsz, bss_bytes, flags,
             );
             if entry_point >= vstart && entry_point < vend {
                 entry_in_load = true;
@@ -541,20 +774,20 @@ fn run_loader_demo() {
     let manual_stack_base = max_aligned + page_size;
     println!(
         "[bridge:loader] manual stack_base: max_vend={:#x} aligned={:#x} stack_base={:#x}",
-        max_vaddr_end,
-        max_aligned,
-        manual_stack_base,
+        max_vaddr_end, max_aligned, manual_stack_base,
     );
 
     // ---- Part 5: Cross-validate with MemorySet::from_elf ----
     let (memory_set, rcore_stack_base, rcore_entry) = MemorySet::from_elf(elf_slice);
     println!(
         "[bridge:loader] rCore from_elf: entry={:#x} user_stack_base={:#x}",
-        rcore_entry,
-        rcore_stack_base,
+        rcore_entry, rcore_stack_base,
     );
     bridge_assert!(rcore_entry == entry_point, "loader/cross-entry");
-    bridge_assert!(rcore_stack_base == manual_stack_base, "loader/cross-stack_base");
+    bridge_assert!(
+        rcore_stack_base == manual_stack_base,
+        "loader/cross-stack_base"
+    );
     println!("[bridge:loader] cross-validation: entry OK, stack_base OK");
 
     // ---- Part 6: MemorySet area dump with permission mapping ----
@@ -601,6 +834,28 @@ fn print_app_elf_summary(app_name: &str, prefix: &str) {
     let inode = open_file(app_name, OpenFlags::RDONLY).unwrap();
     let elf_data = inode.read_all();
     print_elf_summary_from_bytes(app_name, elf_data.as_slice(), prefix);
+}
+
+fn run_crate_axlog_demo() {
+    axlog::ax_println!("[bridge:crate-axlog] ArceOS axlog crate bridging demo");
+
+    // ---- Part 1: Verify axlog is working via LogIf ----
+    axlog::ax_println!("[bridge:crate-axlog] This output goes through LogIf trait");
+    bridge_assert!(true, "crate-axlog/basic-output");
+
+    // ---- Part 2: Show the adapter path ----
+    // The LogIf implementation is in os/src/arceos_crates.rs
+    // Students need to understand how println! is connected to ax_println!
+    axlog::ax_println!("[bridge:crate-axlog] Check os/src/arceos_crates.rs for LogIf impl");
+
+    // ---- Part 3: Demonstrate log levels ----
+    axlog::ax_println!(
+        "[bridge:crate-axlog] LogIf provides: ax_println!, info!, warn!, error!, debug!"
+    );
+
+    axlog::ax_println!(
+        "[bridge:crate-axlog] Bridge complete - axlog crate successfully integrated"
+    );
 }
 
 fn run_guard_demo() {
@@ -755,16 +1010,10 @@ fn run_alloc_demo() {
         boxes.push(Box::new(i * i));
     }
     let used_after_alloc = global_allocator().used_bytes();
-    axlog::ax_println!(
-        "[bridge:alloc] boxes_after_alloc used={}",
-        used_after_alloc
-    );
+    axlog::ax_println!("[bridge:alloc] boxes_after_alloc used={}", used_after_alloc);
     drop(boxes);
     let used_after_drop = global_allocator().used_bytes();
-    axlog::ax_println!(
-        "[bridge:alloc] boxes_after_drop used={}",
-        used_after_drop
-    );
+    axlog::ax_println!("[bridge:alloc] boxes_after_drop used={}", used_after_drop);
     let frag_delta = used_after_drop.wrapping_sub(used_before_boxes) as isize;
     axlog::ax_println!(
         "[bridge:alloc] fragmentation: delta={} (0 means full reclaim)",

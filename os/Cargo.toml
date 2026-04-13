@@ -19,6 +19,7 @@ axlog = { path = "../oscamp/arceos/modules/axlog" }
 kernel_guard = { path = "../oscamp/crates/kernel_guard" }
 axalloc = { path = "../oscamp/arceos/modules/axalloc", default-features = false, features = ["tlsf"] }
 elf = { path = "../oscamp/arceos/modules/elf" }
+fatfs = { git = "https://github.com/rafalh/rust-fatfs", rev = "85f06e0", default-features = false, features = ["alloc", "lfn", "unicode"] }
 
 [patch.crates-io]
 kernel_guard = { path = "../oscamp/crates/kernel_guard" }

@@ -43,6 +43,7 @@ mod bridge;
 pub mod config;
 pub mod drivers;
 pub mod fs;
+pub mod hal_bridge;
 pub mod lang_items;
 pub mod logging;
 pub mod mm;

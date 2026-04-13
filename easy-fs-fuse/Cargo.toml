@@ -10,6 +10,7 @@ edition = "2018"
 clap = "2.33.3"
 easy-fs = { path = "../easy-fs" }
 rand = "0.8.0"
+fatfs = { git = "https://github.com/rafalh/rust-fatfs", rev = "85f06e0" }
 
 # [features]
 # board_qemu = []

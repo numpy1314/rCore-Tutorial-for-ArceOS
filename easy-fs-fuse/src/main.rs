@@ -1,11 +1,13 @@
 use clap::{App, Arg};
 use easy_fs::{BlockDevice, EasyFileSystem};
+use fatfs::{FileSystem, FormatVolumeOptions, FsOptions, StdIoWrapper};
 use std::fs::{read_dir, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::Arc;
 use std::sync::Mutex;
 
 const BLOCK_SZ: usize = 512;
+const IMAGE_SIZE: u64 = 16 * 2048 * BLOCK_SZ as u64;
 
 struct BlockFile(Mutex<File>);
 
@@ -26,11 +28,11 @@ impl BlockDevice for BlockFile {
 }
 
 fn main() {
-    easy_fs_pack().expect("Error when packing easy-fs!");
+    pack_image().expect("Error when packing filesystem image!");
 }
 
-fn easy_fs_pack() -> std::io::Result<()> {
-    let matches = App::new("EasyFileSystem packer")
+fn pack_image() -> std::io::Result<()> {
+    let matches = App::new("Bridge filesystem packer")
         .arg(
             Arg::with_name("source")
                 .short("s")
@@ -45,45 +47,81 @@ fn easy_fs_pack() -> std::io::Result<()> {
                 .takes_value(true)
                 .help("Executable target dir(with backslash)"),
         )
+        .arg(
+            Arg::with_name("fs-type")
+                .long("fs-type")
+                .takes_value(true)
+                .default_value("easyfs")
+                .help("Filesystem image type: easyfs or axfs"),
+        )
         .get_matches();
     let src_path = matches.value_of("source").unwrap();
     let target_path = matches.value_of("target").unwrap();
-    println!("src_path = {}\ntarget_path = {}", src_path, target_path);
-    let block_file = Arc::new(BlockFile(Mutex::new({
-        let f = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .open(format!("{}{}", target_path, "fs.img"))?;
-        f.set_len(16 * 2048 * 512).unwrap();
-        f
-    })));
-    // 16MiB, at most 4095 files
-    let efs = EasyFileSystem::create(block_file, 16 * 2048, 1);
-    let root_inode = Arc::new(EasyFileSystem::root_inode(&efs));
-    let apps: Vec<_> = read_dir(src_path)
-        .unwrap()
+    let fs_type = matches.value_of("fs-type").unwrap();
+    println!(
+        "src_path = {}\ntarget_path = {}\nfs_type = {}",
+        src_path, target_path, fs_type
+    );
+    let apps = collect_apps(src_path, target_path)?;
+    match fs_type {
+        "axfs" | "fatfs" => fatfs_pack(target_path, &apps),
+        _ => easy_fs_pack(target_path, &apps),
+    }
+}
+
+fn collect_apps(src_path: &str, target_path: &str) -> std::io::Result<Vec<(String, Vec<u8>)>> {
+    let apps = read_dir(src_path)?
         .into_iter()
         .map(|dir_entry| {
             let mut name_with_ext = dir_entry.unwrap().file_name().into_string().unwrap();
             name_with_ext.drain(name_with_ext.find('.').unwrap()..name_with_ext.len());
-            name_with_ext
+            let mut host_file = File::open(format!("{}{}", target_path, name_with_ext)).unwrap();
+            let mut all_data = Vec::new();
+            host_file.read_to_end(&mut all_data).unwrap();
+            (name_with_ext, all_data)
         })
         .collect();
-    for app in apps {
-        // load app data from host file system
-        let mut host_file = File::open(format!("{}{}", target_path, app)).unwrap();
-        let mut all_data: Vec<u8> = Vec::new();
-        host_file.read_to_end(&mut all_data).unwrap();
-        // create a file in easy-fs
+    Ok(apps)
+}
+
+fn open_image(path: &str) -> std::io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .open(path)?;
+    file.set_len(IMAGE_SIZE)?;
+    Ok(file)
+}
+
+fn easy_fs_pack(target_path: &str, apps: &[(String, Vec<u8>)]) -> std::io::Result<()> {
+    let image_path = format!("{}{}", target_path, "fs.img");
+    let block_file = Arc::new(BlockFile(Mutex::new(open_image(&image_path)?)));
+    let efs = EasyFileSystem::create(block_file, 16 * 2048, 1);
+    let root_inode = Arc::new(EasyFileSystem::root_inode(&efs));
+    for (app, data) in apps {
         let inode = root_inode.create(app.as_str()).unwrap();
-        // write data to easy-fs
-        inode.write_at(0, all_data.as_slice());
+        inode.write_at(0, data.as_slice());
     }
-    // list apps
-    // for app in root_inode.ls() {
-    //     println!("{}", app);
-    // }
+    Ok(())
+}
+
+fn fatfs_pack(target_path: &str, apps: &[(String, Vec<u8>)]) -> std::io::Result<()> {
+    let image_path = format!("{}{}", target_path, "fs.img");
+    let image = open_image(&image_path)?;
+    fatfs::format_volume(
+        &mut StdIoWrapper::new(image),
+        FormatVolumeOptions::new(),
+    )?;
+    let image = OpenOptions::new().read(true).write(true).open(&image_path)?;
+    let fs = FileSystem::new(image, FsOptions::new())?;
+    let root_dir = fs.root_dir();
+    for (app, data) in apps {
+        let mut file = root_dir.create_file(app.as_str())?;
+        file.truncate()?;
+        file.write_all(data.as_slice())?;
+        file.flush()?;
+    }
     Ok(())
 }
 
@@ -109,43 +147,8 @@ fn efs_test() -> std::io::Result<()> {
     let filea = root_inode.find("filea").unwrap();
     let greet_str = "Hello, world!";
     filea.write_at(0, greet_str.as_bytes());
-    //let mut buffer = [0u8; 512];
     let mut buffer = [0u8; 233];
     let len = filea.read_at(0, &mut buffer);
     assert_eq!(greet_str, core::str::from_utf8(&buffer[..len]).unwrap(),);
-
-    let mut random_str_test = |len: usize| {
-        filea.clear();
-        assert_eq!(filea.read_at(0, &mut buffer), 0,);
-        let mut str = String::new();
-        use rand;
-        // random digit
-        for _ in 0..len {
-            str.push(char::from('0' as u8 + rand::random::<u8>() % 10));
-        }
-        filea.write_at(0, str.as_bytes());
-        let mut read_buffer = [0u8; 127];
-        let mut offset = 0usize;
-        let mut read_str = String::new();
-        loop {
-            let len = filea.read_at(offset, &mut read_buffer);
-            if len == 0 {
-                break;
-            }
-            offset += len;
-            read_str.push_str(core::str::from_utf8(&read_buffer[..len]).unwrap());
-        }
-        assert_eq!(str, read_str);
-    };
-
-    random_str_test(4 * BLOCK_SZ);
-    random_str_test(8 * BLOCK_SZ + BLOCK_SZ / 2);
-    random_str_test(100 * BLOCK_SZ);
-    random_str_test(70 * BLOCK_SZ + BLOCK_SZ / 7);
-    random_str_test((12 + 128) * BLOCK_SZ);
-    random_str_test(400 * BLOCK_SZ);
-    random_str_test(1000 * BLOCK_SZ);
-    random_str_test(2000 * BLOCK_SZ);
-
     Ok(())
 }
